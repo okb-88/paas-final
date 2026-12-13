@@ -1,3 +1,4 @@
+
 import csv
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ def load(path):
         for r in csv.DictReader(f):
             rows.append({
                 "title": r["title"].strip(),
+                "main_genre": r["Main_Genre"].strip(),
                 "year": int(r["year"]),
                 "imdb": float(r["imdb_rating"]),
                 "length": float(r["length"]),
@@ -35,6 +37,7 @@ imdb = np.array([r["imdb"] for r in rows])
 length = np.array([r["length"] for r in rows])
 gross_raw = np.array([r["gross"] for r in rows])
 years = np.array([r["year"] for r in rows])
+main_genre = np.array([r["main_genre"] for r in rows])
 
 gross_log = np.log10(gross_raw)
 
@@ -48,8 +51,6 @@ print(f"Std Dev of IMDB Rating: {np.std(imdb):.2f}\n")
 #covariance & correlation
 print("Correlation & Covariance")
 #log of gross here because it's highly skewed
-X_reg = np.column_stack([np.ones(len(rows)), imdb, length/10]) #intercept, IMDb, Length (per 10 min)
-y_reg = gross_log
 
 #calculate covariance and correlation directly between the two 1D arrays
 cov_imdb_gross = np.cov(imdb, gross_log)[0, 1]
@@ -58,18 +59,6 @@ corr_imdb_gross = np.corrcoef(imdb, gross_log)[0, 1]
 print(f"Covariance (IMDB, log Gross): {cov_imdb_gross:.4f}")
 print(f"Correlation (IMDB, log Gross): {corr_imdb_gross:.4f}")
 print(f"Correlation (Length, log Gross): {np.corrcoef(length, gross_log)[0, 1]:.4f}\n")
-
-#linear regression
-#peter OLS matrix math
-print("Linear Regression")
-b = np.linalg.inv(X_reg.T @ X_reg) @ X_reg.T @ y_reg
-fit = X_reg @ b
-sse = np.sum((y_reg - fit)**2)
-sst = np.sum((y_reg - y_reg.mean())**2)
-r2 = 1 - (sse / sst)
-
-print(f"Regression Equation: log10(Gross) = {b[0]:.2f} + {b[1]:.2f}(IMDB) + {b[2]:.2f}(Length per 10m)")
-print(f"R-squared: {r2:.4f} (Model explains {r2*100:.1f}% of variance)\n")
 
 #probability distributions
 print("Probability")
@@ -112,6 +101,26 @@ plt.xlabel('IMDB Rating')
 plt.ylabel('log10(Gross)')
 plt.tight_layout()
 plt.savefig('regression.png')
+plt.show()
+
+# Movie length vs worldwide gross regression plot
+plt.figure(figsize=(8, 5))
+sns.regplot(x=length, y=gross_log, scatter_kws={'alpha':0.5}, line_kws={'color':'red'})
+plt.title('Movie Length vs log10(Worldwide Gross)')
+plt.xlabel('Movie Length (minutes)')
+plt.ylabel('log10(Gross)')
+plt.tight_layout()
+plt.savefig('length_regression.png')
+plt.show()
+
+# Release year vs worldwide gross regression plot
+plt.figure(figsize=(8, 5))
+sns.regplot(x=years, y=gross_log, scatter_kws={'alpha':0.5}, line_kws={'color':'red'})
+plt.title('Release Year vs log10(Worldwide Gross)')
+plt.xlabel('Release Year')
+plt.ylabel('log10(Gross)')
+plt.tight_layout()
+plt.savefig('year_regression.png')
 plt.show()
 
 #CLT demonstration
