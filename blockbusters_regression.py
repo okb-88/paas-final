@@ -101,7 +101,7 @@ sns.heatmap(np.corrcoef([imdb, length, gross_log, years]), annot=True,
             yticklabels=['IMDB', 'Length', 'logGross', 'Year'], cmap='coolwarm')
 plt.title('Correlation Matrix')
 plt.tight_layout()
-plt.savefig('slide13_heatmap.png')
+plt.savefig('heatmap.png')
 plt.show()
 
 #regression plot
@@ -111,7 +111,7 @@ plt.title('IMDB Rating vs log10(Worldwide Gross)')
 plt.xlabel('IMDB Rating')
 plt.ylabel('log10(Gross)')
 plt.tight_layout()
-plt.savefig('slide17_regression.png')
+plt.savefig('regression.png')
 plt.show()
 
 #CLT demonstration
@@ -120,7 +120,7 @@ sns.histplot(sample_means, kde=True, color='purple')
 plt.title('Central Limit Theorem: Distribution of Sample Means (n=30)')
 plt.xlabel('Sample Mean of Gross Revenue')
 plt.tight_layout()
-plt.savefig('slide18_clt.png')
+plt.savefig('clt.png')
 plt.show()
 
 print("\ncheck if the plots saved as png files in your project folder")
