@@ -1,7 +1,7 @@
 """Linear regression on the blockbusters dataset.
 
 Question: among top-10 movies of each year, what is associated with gross?
-Response: log10(gross).  Needs only numpy, scipy and matplotlib.
+Response: log10(gross).  Needs only numpy and matplotlib.
 
 Put blockbusters.csv next to this script, or pass its path:
       python blockbusters_regression.py [path to blockbusters.csv]
@@ -15,7 +15,6 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy import stats
 
 HERE = Path(__file__).resolve().parent
 PATH = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "blockbusters.csv"
@@ -46,7 +45,7 @@ def load(path):
 
 
 def design(rows, terms):
-    """Build X (with intercept) and y = log10(gross)."""
+    """Build X (with a column of 1s for the intercept) and y = log10(gross)."""
     def column(t):
         if t == "year":
             return [r["year"] - 2000 for r in rows]      # years since 2000
@@ -55,7 +54,7 @@ def design(rows, terms):
         if t == "imdb":
             return [r["imdb"] for r in rows]
         kind, value = t.split(":")
-        if kind == "rating":                             # baseline: PG-13
+        if kind == "rating":                             # compared with PG-13
             return [r["rating"] == value for r in rows]
         return [value in r["genres"] for r in rows]
     X = np.column_stack([np.ones(len(rows))] + [np.array(column(t), float) for t in terms])
@@ -63,54 +62,28 @@ def design(rows, terms):
 
 
 # ---------- regression ----------
-def ols(X, y):
+def least_squares(X, y):
     n, k = X.shape
-    XtXi = np.linalg.inv(X.T @ X)
-    b = XtXi @ X.T @ y
-    fit = X @ b
-    e = y - fit
-    sse, sst = e @ e, ((y - y.mean()) ** 2).sum()
-    df = n - k
-    mse = sse / df
-    lev = np.einsum("ij,jk,ik->i", X, XtXi, X)
-    se = np.sqrt(np.diag(XtXi) * mse)
-    meat = X * (e / (1 - lev))[:, None]
-    hc3 = np.sqrt(np.diag(XtXi @ (meat.T @ meat) @ XtXi))   # robust to unequal variance
-    r2 = 1 - sse / sst
-    F = ((sst - sse) / (k - 1)) / mse
-    press = ((e / (1 - lev)) ** 2).sum()
-    return dict(b=b, se=se, hc3=hc3, p=2 * stats.t.sf(abs(b / se), df),
-                p_hc3=2 * stats.t.sf(abs(b / hc3), df), tcrit=stats.t.ppf(.975, df),
-                fit=fit, e=e, n=n, k=k, df=df, sse=sse, r2=r2,
-                adj=1 - (1 - r2) * (n - 1) / df, s=np.sqrt(mse), F=F,
-                pF=stats.f.sf(F, k - 1, df), lev=lev,
-                cook=e**2 * lev / (k * mse * (1 - lev) ** 2),
-                student=e / np.sqrt(mse * (1 - lev)), loo_r2=1 - press / sst)
+    b = np.linalg.lstsq(X, y, rcond=None)[0]      # slopes that minimize squared error
+    fitted = X @ b
+    resid = y - fitted
+    r2 = 1 - (resid ** 2).sum() / ((y - y.mean()) ** 2).sum()
+    return dict(b=b, fitted=fitted, resid=resid, n=n, r2=r2,
+                adj=1 - (1 - r2) * (n - 1) / (n - k))
+
+
+def percent(slope):
+    """Turn a slope on the log10 scale into a % change in gross."""
+    return 100 * (10 ** slope - 1)
 
 
 def report(name, m, terms):
     print(f"\n=== {name} ===")
-    print(f"n={m['n']}  R2={m['r2']:.3f}  adj R2={m['adj']:.3f}  leave-one-out R2={m['loo_r2']:.3f}"
-          f"  resid SE={m['s']:.3f}  F({m['k']-1},{m['df']})={m['F']:.2f}  p={m['pF']:.2g}")
-    print(f"{'term':<18}{'coef':>9}{'SE':>8}{'p':>10}{'p robust':>10}{'% change in gross [95% CI]':>32}")
-    for i, t in enumerate(["intercept"] + terms):
-        b, h = m["b"][i], m["tcrit"] * m["se"][i]
-        pct = [100 * (10 ** v - 1) for v in (b, b - h, b + h)]
-        effect = "" if i == 0 else f"{pct[0]:+.1f}% [{pct[1]:+.1f}, {pct[2]:+.1f}]"
-        print(f"{t:<18}{b:>9.4f}{m['se'][i]:>8.4f}{m['p'][i]:>10.3g}{m['p_hc3'][i]:>10.3g}{effect:>32}")
-
-
-def partial_f(small, big):
-    q = big["k"] - small["k"]
-    F = ((small["sse"] - big["sse"]) / q) / (big["sse"] / big["df"])
-    return F, q, stats.f.sf(F, q, big["df"])
-
-
-def vif(X):
-    out = []
-    for j in range(1, X.shape[1]):
-        out.append(1 / (1 - ols(np.delete(X, j, 1), X[:, j])["r2"]))
-    return out
+    print(f"n={m['n']}  R2={m['r2']:.3f}  adjusted R2={m['adj']:.3f}")
+    print(f"{'term':<18}{'slope':>9}{'% change in gross':>20}")
+    print(f"{'intercept':<18}{m['b'][0]:>9.4f}")
+    for t, b in zip(terms, m["b"][1:]):
+        print(f"{t:<18}{b:>9.4f}{percent(b):>+19.1f}%")
 
 
 # ---------- analysis ----------
@@ -118,57 +91,39 @@ rows = load(PATH)
 main = [r for r in rows if FIRST <= r["year"] <= LAST]
 
 print("Rows:", len(rows), "| used in main model:", len(main))
-print("\nLevel shifts in log10(gross): mean of 4 years before vs 4 years from the break")
+print("\nMedian gross on each side of the two breaks (4 years each)")
 for brk in (1989, 2015):
-    a = np.log10([r["gross"] for r in rows if brk - 4 <= r["year"] < brk])
-    b = np.log10([r["gross"] for r in rows if brk <= r["year"] < brk + 4])
-    t = stats.ttest_ind(a, b, equal_var=False)
-    print(f"  {brk}: geometric mean ${10**a.mean()/1e6:.0f}M -> ${10**b.mean()/1e6:.0f}M, p={t.pvalue:.2g}")
+    before = np.median([r["gross"] for r in rows if brk - 4 <= r["year"] < brk])
+    after = np.median([r["gross"] for r in rows if brk <= r["year"] < brk + 4])
+    print(f"  {brk}: ${before/1e6:.0f}M -> ${after/1e6:.0f}M")
 
 T1 = ["length_10min"]
 T2 = ["year", "length_10min", "imdb"]
 T3 = T2 + ["rating:G", "rating:PG", "rating:R"]
 T4 = T3 + ["genre:" + g for g in GENRES]
-M = {}
+
+X2, y = design(main, T2)
+print("\nCorrelation (r) with log10(gross)")
+for i, t in enumerate(T2, start=1):
+    print(f"  {t:<14}{np.corrcoef(X2[:, i], y)[0, 1]:+.2f}")
+
 for name, T in (("Model 1: length only", T1), ("Model 2: + year, IMDb", T2),
                 ("Model 3: + MPAA rating", T3), ("Model 4: + genres", T4)):
     X, y = design(main, T)
-    M[name[:7]] = ols(X, y)
-    report(name, M[name[:7]], T)
+    m = least_squares(X, y)
+    report(name, m, T)
+# X, y and m now hold Model 4
 
-print("\nDoes each added block help? (partial F tests)")
-for a, b in (("Model 1", "Model 2"), ("Model 2", "Model 3"), ("Model 3", "Model 4")):
-    F, q, p = partial_f(M[a], M[b])
-    print(f"  {a} -> {b}: F({q},{M[b]['df']})={F:.2f}, p={p:.3g}")
+print("\nBiggest residuals in Model 4 (actual vs predicted)")
+for i in np.argsort(-abs(m["resid"]))[:5]:
+    print(f"  {main[i]['title']} ({main[i]['year']}): "
+          f"${10**y[i]/1e6:.0f}M vs ${10**m['fitted'][i]/1e6:.0f}M")
 
-X, y = design(main, T4)
-m = M["Model 4"]
-print("\n--- Assumption checks, Model 4 ---")
-aux = ols(X, m["e"] ** 2)
-print(f"Equal variance (Breusch-Pagan): LM={m['n']*aux['r2']:.1f}, "
-      f"p={stats.chi2.sf(m['n']*aux['r2'], m['k']-1):.3g}")
-print(f"Normal residuals (Shapiro-Wilk): p={stats.shapiro(m['e']).pvalue:.3g}, skew={stats.skew(m['e']):.2f}")
-raw = ols(X, 10 ** y)
-print(f"  same model on raw dollars:     p={stats.shapiro(raw['e']).pvalue:.3g}, skew={stats.skew(raw['e']):.2f}")
-years = np.array([r["year"] for r in main])
-ym = np.array([m["e"][years == v].mean() for v in range(FIRST, LAST + 1)])
-print(f"Yearly mean residuals, lag-1 correlation: {np.corrcoef(ym[:-1], ym[1:])[0, 1]:.2f}")
-print("VIF:", ", ".join(f"{t}={v:.1f}" for t, v in zip(T4, vif(X))))
-print("Most influential (Cook's D):")
-for i in np.argsort(-m["cook"])[:5]:
-    print(f"  {main[i]['title']} ({main[i]['year']}): D={m['cook'][i]:.3f}, studentized resid={m['student'][i]:.2f}")
-
-print("\n--- Robustness of Model 4 ---")
-keep = m["cook"] < 4 / m["n"]
-checks = {"main": ols(X, y), f"drop {(~keep).sum()} influential": ols(X[keep], y[keep])}
-Xa, ya = design(rows, T4)
-checks["all years, uncorrected"] = ols(Xa, ya)
-yr = np.array([r["year"] for r in rows])
-checks["all years + era shifts"] = ols(np.column_stack([Xa, yr < 1989, yr > 2014]).astype(float), ya)
-print(f"{'':<26}{'n':>5}{'R2':>7}" + "".join(f"{t:>22}" for t in T2))
-for name, c in checks.items():
-    print(f"{name:<26}{c['n']:>5}{c['r2']:>7.3f}" + "".join(
-        f"{100*(10**c['b'][i]-1):>+12.1f}% p={c['p'][i]:<6.2g}" for i in (1, 2, 3)))
+print("\nDo the slopes depend on the two biggest outliers?")
+keep = np.array([r["title"] not in ("Titanic", "Avatar") for r in main])
+for name, c in (("all movies", m), ("no Titanic or Avatar", least_squares(X[keep], y[keep]))):
+    print(f"  {name:<22}n={c['n']}  R2={c['r2']:.3f}  " +
+          "  ".join(f"{t} {percent(c['b'][i]):+.1f}%" for i, t in enumerate(T2, start=1)))
 
 # ---------- plots ----------
 plt.rcParams.update({"font.size": 10, "axes.spines.top": False, "axes.spines.right": False,
@@ -176,9 +131,10 @@ plt.rcParams.update({"font.size": 10, "axes.spines.top": False, "axes.spines.rig
                      "axes.titleweight": "bold", "axes.titlelocation": "left"})
 dot = dict(s=34, alpha=.75, edgecolor="white", linewidth=.7)
 
-fig, ax = plt.subplots(figsize=(9, 4.8))
-inside = (yr >= FIRST) & (yr <= LAST)
+yr = np.array([r["year"] for r in rows])
 g = np.array([r["gross"] for r in rows]) / 1e6
+inside = (yr >= FIRST) & (yr <= LAST)
+fig, ax = plt.subplots(figsize=(9, 4.8))
 ax.scatter(yr[inside], g[inside], color=BLUE, label=f"Used in model ({FIRST}-{LAST})", **dot)
 ax.scatter(yr[~inside], g[~inside], color=ORANGE, marker="^", label="Excluded: likely US-only gross", **dot)
 ax.set_yscale("log")
@@ -188,26 +144,27 @@ ax.set(title="Recorded gross jumps in 1989 and drops in 2015", xlabel="Release y
 ax.grid(axis="y", color="#e6e6e2"); ax.set_axisbelow(True); ax.legend(frameon=False, loc="upper left")
 fig.tight_layout(); fig.savefig(HERE / "1_data_breaks.png", dpi=160)
 
-fig, axes = plt.subplots(1, 3, figsize=(13, 4.2))
-axes[0].scatter(m["fit"], m["e"], color=BLUE, **dot); axes[0].axhline(0, color=INK, lw=1)
-axes[0].set(title="Residuals vs fitted", xlabel="Fitted log10(gross)", ylabel="Residual")
-(q, r_), (slope, icpt, _) = stats.probplot(m["student"])
-axes[1].scatter(q, r_, color=BLUE, **dot); axes[1].plot(q, slope * q + icpt, color=INK, lw=1)
-axes[1].set(title="Normal Q-Q", xlabel="Theoretical quantile", ylabel="Studentized residual")
-axes[2].scatter(years, m["e"], color=BLUE, **dot); axes[2].axhline(0, color=INK, lw=1)
-axes[2].set(title="Residuals by year", xlabel="Release year", ylabel="Residual")
+fig, axes = plt.subplots(1, 2, figsize=(10, 4.2))
+axes[0].scatter(m["fitted"], m["resid"], color=BLUE, **dot); axes[0].axhline(0, color=INK, lw=1)
+axes[0].set(title="Residuals vs predicted", xlabel="Predicted log10(gross)", ylabel="Residual")
+axes[1].hist(m["resid"], bins=20, color=BLUE, edgecolor="white", linewidth=1.5)
+axes[1].set(title="Histogram of residuals", xlabel="Residual", ylabel="Number of movies")
 fig.tight_layout(); fig.savefig(HERE / "2_diagnostics.png", dpi=160)
 
+names = {"year": "Year (+1)", "length_10min": "Length (+10 min)", "imdb": "IMDb rating (+1 point)"}
+labels = [names.get(t, t.replace("rating:", "Rated ").replace("genre:", "Genre: ")
+                    + (" (vs PG-13)" if t.startswith("rating") else "")) for t in T4]
+effects = percent(m["b"][1:])
 fig, ax = plt.subplots(figsize=(8.5, 6))
 pos = np.arange(len(T4))[::-1]
-lo, mid, hi = (100 * (10 ** (m["b"][1:] + s * m["tcrit"] * m["se"][1:]) - 1) for s in (-1, 0, 1))
-ax.hlines(pos, lo, hi, color=BLUE, lw=2); ax.scatter(mid, pos, color=BLUE, s=48, zorder=3)
+ax.barh(pos, effects, color=BLUE, height=.6)
+for p, v in zip(pos, effects):
+    ax.annotate(f"{v:+.1f}%", (v, p), xytext=(4 if v >= 0 else -4, 0), textcoords="offset points",
+                va="center", ha="left" if v >= 0 else "right")
 ax.axvline(0, color=INK, lw=1)
-names = {"year": "Year (+1)", "length_10min": "Length (+10 min)", "imdb": "IMDb rating (+1 point)"}
-ax.set_yticks(pos, [names.get(t, t.replace("rating:", "Rated ").replace("genre:", "Genre: ")
-                              + (" (vs PG-13)" if t.startswith("rating") else "")) for t in T4])
-ax.set(title="Estimated effect on gross, with 95% confidence intervals",
+ax.set_yticks(pos, labels)
+ax.margins(x=.12)
+ax.set(title="Estimated change in gross for each variable",
        xlabel="% change in gross, holding the other variables fixed")
-ax.grid(axis="x", color="#e6e6e2"); ax.set_axisbelow(True)
 fig.tight_layout(); fig.savefig(HERE / "3_coefficients.png", dpi=160)
 print("\nSaved 1_data_breaks.png, 2_diagnostics.png, 3_coefficients.png")
