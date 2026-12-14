@@ -93,7 +93,7 @@ plt.tight_layout()
 plt.savefig('heatmap.png')
 plt.show()
 
-#regression plot
+#IMDb rating vs worldwide gross regression plot 
 plt.figure(figsize=(8, 5))
 sns.regplot(x=imdb, y=gross_log, scatter_kws={'alpha':0.5}, line_kws={'color':'red'})
 plt.title('IMDB Rating vs log10(Worldwide Gross)')
